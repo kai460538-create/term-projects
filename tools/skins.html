@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>球皮贴图预览</title>
+<style>
+    body {
+        margin: 0; padding: 16px;
+        background: #0b1020; color: #cfe0ff;
+        font: 12px/1.6 Consolas, monospace;
+    }
+    .row { display: inline-flex; align-items: flex-start; gap: 12px; margin: 0 16px 14px 0; vertical-align: top; }
+    .row img { width: 340px; height: 170px; image-rendering: pixelated; border: 1px solid #2a3a5a; }
+    .meta { width: 150px; }
+    .meta b { color: #8fd6ff; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script src="../js/core/ns.js"></script>
+<script src="../js/render/textures.js"></script>
+<script src="../js/game/skins.js"></script>
+<script>
+    // 贴图开发用：把每张球皮按原尺寸画出来看一眼，
+    // 免得每次都要跑进关卡里猜「球上那条线是贴图还是光照」。
+    const out = document.getElementById("out");
+    RS.Skins.ball.forEach(function (s) {
+        const cv = RS.Skins.drawBall(s);
+        const row = document.createElement("div");
+        row.className = "row";
+
+        const img = document.createElement("img");
+        img.src = cv.toDataURL("image/png");
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.innerHTML = "<b>" + s.name + "</b> (" + s.id + ")<br>"
+            + s.desc + "<br>价格 " + s.price;
+
+        row.appendChild(img);
+        row.appendChild(meta);
+        out.appendChild(row);
+    });
+</script>
+</body>
+</html>

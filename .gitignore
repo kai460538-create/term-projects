@@ -1,0 +1,13 @@
+# 开发期产物：截图、试听音频、临时脚本
+# 一共 170 MB 左右，而且每次调试都会重新生成，不进仓库。
+# 交作业压缩包里仍然带着它们（docs 目录本地保留）。
+docs/
+
+# 编辑器与本机配置
+.vscode/
+*.code-workspace
+
+# 系统杂物
+Thumbs.db
+desktop.ini
+.DS_Store

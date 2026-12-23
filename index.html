@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>深空遗迹</title>
+<link rel="icon" href="data:,">
+<style>
+    :root {
+        --ink: #e8eefc;
+        --dim: #8b97b5;
+        --accent: #4ee1ff;
+        --bg: #05060f;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+        overflow: hidden;
+        user-select: none;
+    }
+
+    #app { position: relative; width: 100vw; height: 100vh; }
+
+    #gl { display: block; width: 100%; height: 100%; }
+
+    /* 撞击白闪：只覆盖画面，不拦截点击 */
+    #flash {
+        position: absolute;
+        inset: 0;
+        background: #fff0f2;
+        opacity: 0;
+        pointer-events: none;
+        mix-blend-mode: screen;
+    }
+
+    /* 进关大标题：屏幕正中偏上，三层字（章节 / 关名 / 副题）。
+       用 opacity + translateY 做一次「落下并停住」，由 main.js 挂 .on 类触发，
+       3.4 秒后自动收掉；pointer-events 永远 none，绝不挡操作。 */
+    #level-title {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 31%;
+        z-index: 7;
+        text-align: center;
+        pointer-events: none;
+        opacity: 0;
+        transform: translateY(-10px);
+        transition: opacity .5s ease, transform .5s ease;
+    }
+
+    /* 一层径向暗角垫在字下面：标题会压在最亮的跑道上，不给底就会糊成一团 */
+    #level-title::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 46%;
+        width: 780px;
+        height: 260px;
+        transform: translate(-50%, -50%);
+        background: radial-gradient(closest-side, rgba(3, 5, 14, .78), rgba(3, 5, 14, 0));
+        z-index: -1;
+    }
+
+    #level-title.on {
+        opacity: 1;
+        transform: translateY(0);
+    }
+
+    #lt-chapter {
+        font-size: 13px;
+        letter-spacing: .50em;
+        color: rgba(214, 228, 252, .62);
+        text-indent: .50em;      /* 字距会往右带，补一下才真的居中 */
+        margin-bottom: 16px;
+    }
+
+    #lt-name {
+        font-size: 46px;
+        font-weight: 600;
+        letter-spacing: .20em;
+        text-indent: .20em;
+        color: var(--ink);
+        text-shadow: 0 0 34px rgba(120, 190, 255, .5), 0 3px 20px rgba(0, 0, 0, .75);
+    }
+
+    /* 关名下面那道横线：中间亮两头断，比一整条更快读成「标题」而不是分隔条 */
+    #lt-rule {
+        width: 240px;
+        height: 2px;
+        margin: 16px auto 16px;
+        background: linear-gradient(90deg, transparent, rgba(206, 234, 255, .92), transparent);
+        box-shadow: 0 0 10px rgba(150, 205, 255, .35);
+    }
+
+    #lt-sub {
+        font-size: 15px;
+        letter-spacing: .18em;
+        text-indent: .18em;
+        color: rgba(222, 234, 255, .78);
+        text-shadow: 0 2px 14px rgba(0, 0, 0, .8);
+    }
+
+    #hud {
+        position: absolute;
+        top: 22px;
+        left: 26px;
+        right: 26px;
+        pointer-events: none;
+        transition: opacity .25s;
+    }
+
+    #hud .row {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        font-size: 13px;
+        letter-spacing: .06em;
+        color: var(--dim);
+    }
+
+    #hud .row b { color: var(--ink); font-weight: 600; }
+    #hud .sep { opacity: .4; }
+    #hud-level { color: var(--ink); font-weight: 600; letter-spacing: .12em; }
+
+    .progress {
+        margin-top: 12px;
+        width: min(440px, 42vw);
+        height: 3px;
+        background: rgba(255, 255, 255, .10);
+        border-radius: 2px;
+        position: relative;
+    }
+
+    #hud-progress-fill {
+        position: absolute;
+        left: 0; top: 0; bottom: 0;
+        width: 0%;
+        background: linear-gradient(90deg, var(--accent), #a56bff);
+        border-radius: 2px;
+        box-shadow: 0 0 12px rgba(78, 225, 255, .55);
+        transition: width .08s linear;
+    }
+
+    #hud-progress-text {
+        position: absolute;
+        left: calc(100% + 12px);
+        top: -7px;
+        font-size: 11px;
+        color: var(--dim);
+        letter-spacing: .08em;
+        /* 无尽模式的读数是「1234 m」，不能让它折成两行 */
+        white-space: nowrap;
+    }
+
+    #hint {
+        position: absolute;
+        left: 26px;
+        bottom: 20px;
+        font-size: 12px;
+        color: rgba(139, 151, 181, .75);
+        letter-spacing: .06em;
+        pointer-events: none;
+    }
+
+    /* 教学关的阶段提示：一条居中的胶囊文字，出现几秒后自己淡掉。
+       top 18% 落在跑道的消失点上方，整条天空带都是空的，不会压住任何赛道。 */
+    #coach {
+        position: absolute;
+        left: 50%;
+        top: 18%;
+        transform: translate(-50%, -8px);
+        padding: 9px 22px;
+        border-radius: 999px;
+        background: rgba(10, 14, 28, .62);
+        border: 1px solid rgba(120, 190, 255, .26);
+        color: #dbe8ff;
+        font-size: 15px;
+        letter-spacing: .04em;
+        white-space: nowrap;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity .28s ease, transform .28s ease;
+        z-index: 12;
+    }
+
+    #coach.on {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+
+    /* 选关碑的名牌：每帧把碑顶的世界坐标投影到屏幕，再贴一个绝对定位的 div。
+       纯几何做不出汉字，而贴图文字要再开一套带采样器的着色器，不值当。 */
+    #select-labels { position: absolute; inset: 0; pointer-events: none; }
+
+    .sel-label {
+        position: absolute;
+        transform: translate(-50%, -100%);
+        text-align: center;
+        white-space: nowrap;
+        transition: color .18s;
+    }
+
+    .sel-label b {
+        display: block;
+        font-size: 17px;
+        font-weight: 600;
+        letter-spacing: .22em;
+        color: inherit;
+        transition: text-shadow .18s;
+    }
+
+    .sel-label span {
+        display: block;
+        margin-top: 6px;
+        font-size: 11px;
+        letter-spacing: .18em;
+        color: var(--dim);
+    }
+
+    .sel-label.hot b { text-shadow: 0 0 26px currentColor; }
+
+    /* 章节页的返回键：和商店顶栏那颗同一套视觉，位置在左上角。
+       默认 opacity 0 + pointer-events none，只有进了章节页才由 JS 打开 */
+    #chapter-back {
+        position: absolute;
+        left: 22px;
+        top: 18px;
+        z-index: 6;
+        font-family: inherit;
+        font-size: 12px;
+        letter-spacing: .08em;
+        color: var(--dim);
+        background: rgba(255, 255, 255, .05);
+        border: 1px solid rgba(255, 255, 255, .14);
+        border-radius: 3px;
+        padding: 6px 12px;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity .18s, color .16s, background .16s;
+    }
+
+    #chapter-back:hover {
+        color: var(--ink);
+        background: rgba(255, 255, 255, .12);
+    }
+
+    /* ---------------- 关卡编辑器 ---------------- */
+    /* 左右两栏压在画面上，中间露出来的就是当前选中图案的三维预览。
+       不另开小视口，是因为那样要给 renderer 加 scissor/viewport 分支，
+       而编辑器真正需要的是「上下文」而不是「一个更大的窗口」。 */
+
+    #editor {
+        position: absolute;
+        inset: 0;
+        display: none;
+        pointer-events: none;
+        font-size: 12px;
+    }
+
+    #editor.on { display: block; }
+
+    .ed-bar {
+        position: absolute;
+        left: 0; right: 0; top: 0;
+        height: 52px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 20px;
+        background: linear-gradient(180deg, rgba(6, 8, 18, .94), rgba(6, 8, 18, .55));
+        border-bottom: 1px solid rgba(120, 150, 220, .14);
+        pointer-events: auto;
+    }
+
+    .ed-bar .t { font-size: 14px; letter-spacing: .18em; font-weight: 600; }
+    .ed-bar .s { color: var(--dim); letter-spacing: .08em; }
+
+    .ed-bar .acts { margin-left: auto; display: flex; gap: 8px; }
+
+    #editor button {
+        font-family: inherit;
+        font-size: 12px;
+        letter-spacing: .1em;
+        color: var(--ink);
+        background: rgba(255, 255, 255, .05);
+        border: 1px solid rgba(255, 255, 255, .16);
+        border-radius: 3px;
+        padding: 6px 14px;
+        cursor: pointer;
+        transition: all .16s;
+    }
+
+    #editor button:hover { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .34); }
+    #editor button.primary { color: var(--accent); border-color: rgba(78, 225, 255, .5); }
+    #editor button.danger:hover { color: #ff8095; border-color: rgba(255, 110, 140, .5); }
+
+    .ed-pane {
+        position: absolute;
+        top: 52px;
+        bottom: 0;
+        width: 264px;
+        display: flex;
+        flex-direction: column;
+        background: rgba(6, 8, 18, .82);
+        backdrop-filter: blur(6px);
+        pointer-events: auto;
+    }
+
+    .ed-left { left: 0; border-right: 1px solid rgba(120, 150, 220, .14); }
+    .ed-right { right: 0; width: 288px; border-left: 1px solid rgba(120, 150, 220, .14); }
+
+    .ed-h {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 14px 16px 10px;
+        color: var(--dim);
+        letter-spacing: .14em;
+        font-size: 11px;
+    }
+
+    .ed-h b { color: var(--ink); font-weight: 600; letter-spacing: .1em; }
+
+    .ed-list {
+        flex: 1;
+        margin: 0;
+        padding: 0 8px 8px;
+        list-style: none;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(120, 150, 220, .24) transparent;
+    }
+
+    /* 面板里的滚动条收细，默认那条白底太跳 */
+    .ed-list::-webkit-scrollbar,
+    .ed-body::-webkit-scrollbar { width: 6px; }
+
+    .ed-list::-webkit-scrollbar-thumb,
+    .ed-body::-webkit-scrollbar-thumb {
+        background: rgba(120, 150, 220, .24);
+        border-radius: 3px;
+    }
+
+    .ed-list::-webkit-scrollbar-track,
+    .ed-body::-webkit-scrollbar-track { background: transparent; }
+
+    .ed-list li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 8px;
+        border-radius: 3px;
+        cursor: pointer;
+        color: var(--dim);
+        border-left: 2px solid transparent;
+    }
+
+    .ed-list li:hover { background: rgba(255, 255, 255, .05); }
+
+    .ed-list li.on {
+        background: rgba(78, 225, 255, .10);
+        border-left-color: var(--accent);
+        color: var(--ink);
+    }
+
+    .ed-list .idx { width: 20px; text-align: right; opacity: .5; font-variant-numeric: tabular-nums; }
+    .ed-list .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ed-list .len { opacity: .45; font-variant-numeric: tabular-nums; }
+
+    .ed-list .ops { display: none; gap: 3px; }
+    .ed-list li:hover .ops { display: flex; }
+
+    .ed-list .ops button {
+        padding: 1px 6px;
+        font-size: 11px;
+        line-height: 1.4;
+        background: rgba(255, 255, 255, .06);
+        border-color: rgba(255, 255, 255, .12);
+    }
+
+    .ed-f {
+        display: flex;
+        gap: 8px;
+        padding: 10px 12px;
+        border-top: 1px solid rgba(120, 150, 220, .12);
+    }
+
+    .ed-f button { flex: 1; }
+
+    /* 快捷键说明：固定在列表与底栏之间，不抢按钮的位 */
+    .ed-tip {
+        padding: 8px 12px 2px;
+        color: rgba(190, 210, 255, .42);
+        font-size: 11px;
+        letter-spacing: .04em;
+    }
+
+    .ed-body {
+        flex: 1;
+        padding: 0 14px 14px;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(120, 150, 220, .24) transparent;
+    }
+
+    .ed-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 0;
+    }
+
+    .ed-row label { width: 56px; color: var(--dim); flex: none; }
+
+    .ed-row input[type=text] {
+        flex: 1;
+        min-width: 0;
+        font-family: inherit;
+        font-size: 12px;
+        color: var(--ink);
+        background: rgba(255, 255, 255, .05);
+        border: 1px solid rgba(255, 255, 255, .14);
+        border-radius: 3px;
+        padding: 5px 8px;
+        outline: none;
+    }
+
+    .ed-row input[type=text]:focus { border-color: rgba(78, 225, 255, .5); }
+
+    .ed-swatches { display: flex; gap: 6px; }
+
+    .ed-swatches i {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, .18);
+    }
+
+    /* 选中色板：先一圈底色把圆点从面板里"抠"出来，再套白环，
+       否则白环直接贴在亮色圆点上几乎看不见 */
+    .ed-swatches i.on {
+        box-shadow: 0 0 0 2px #0b1120, 0 0 0 3px rgba(255, 255, 255, .8);
+    }
+
+    /* 外观（章节氛围 + 旁生结构）：一颗色点 + 章名，选中的那颗描亮环。
+       五个胶囊换行排，右栏只有二百多像素宽，一行塞不下 */
+    .ed-styles { display: flex; flex-wrap: wrap; gap: 5px; }
+
+    .ed-styles button {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px 3px 6px;
+        font-family: inherit;
+        font-size: 11px;
+        color: var(--dim);
+        background: rgba(255, 255, 255, .04);
+        border: 1px solid rgba(255, 255, 255, .12);
+        border-radius: 999px;
+        cursor: pointer;
+    }
+
+    .ed-styles button i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: none;
+        border: 1px solid rgba(255, 255, 255, .28);
+    }
+
+    .ed-styles button.on {
+        color: var(--ink);
+        background: rgba(78, 225, 255, .12);
+        border-color: rgba(78, 225, 255, .45);
+    }
+
+    .ed-stat { color: var(--dim); line-height: 2; }
+    .ed-stat b { color: var(--ink); }
+
+    /* 导入面板的 JSON 输入框：等宽字体，行高放宽，粘进来能看清每段 */
+    .ed-json {
+        width: 100%;
+        height: 320px;
+        resize: vertical;
+        box-sizing: border-box;
+        font-family: Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.55;
+        color: var(--ink);
+        background: rgba(255, 255, 255, .05);
+        border: 1px solid rgba(255, 255, 255, .14);
+        border-radius: 3px;
+        padding: 8px 10px;
+        outline: none;
+        margin-bottom: 10px;
+    }
+
+    .ed-json:focus { border-color: rgba(78, 225, 255, .5); }
+
+    .ed-group { margin: 12px 0 6px; color: var(--dim); letter-spacing: .12em; font-size: 11px; }
+
+    .ed-lib { display: flex; flex-direction: column; gap: 4px; }
+
+    .ed-lib button {
+        text-align: left;
+        padding: 7px 10px;
+        letter-spacing: .04em;
+    }
+
+    .ed-lib button .len { float: right; opacity: .45; }
+
+    /* ---------------- 商店 ---------------- */
+    /* 中间是一条会流动的跑道，界面必须往后退：顶栏只有一层压暗、
+       左栏只剩一枚枚分类标签、右栏是从右往左淡出的卡片列。
+       所有面板都不再整块压住画面，中间保留约一千像素的完整视野。 */
+
+    #shop {
+        position: absolute;
+        inset: 0;
+        display: none;
+        pointer-events: none;
+        z-index: 11;
+    }
+
+    #shop.on { display: block; }
+
+    /* 暗角：把视线压向画面中心那颗球 */
+    #shop::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(ellipse at 50% 54%, rgba(0, 0, 0, 0) 36%, rgba(0, 0, 0, .58) 100%);
+    }
+
+    .shop-bar {
+        position: absolute;
+        left: 0; right: 0; top: 0;
+        height: 54px;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        padding: 0 22px;
+        background: linear-gradient(180deg, rgba(6, 8, 18, .78), rgba(6, 8, 18, 0));
+        pointer-events: auto;
+    }
+
+    .shop-bar .t {
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: .26em;
+        text-shadow: 0 1px 10px rgba(0, 0, 0, .9);
+    }
+
+    .shop-bar .bal {
+        font-size: 11.5px;
+        color: var(--dim);
+        letter-spacing: .1em;
+        margin-left: 6px;
+    }
+
+    .shop-bar .bal b {
+        color: #ffd76a;
+        font-size: 17px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        margin-left: 5px;
+    }
+
+    .shop-bar .hintk {
+        margin-left: auto;
+        font-size: 10.5px;
+        color: rgba(139, 151, 181, .55);
+        letter-spacing: .06em;
+    }
+
+    .shop-bar .bar-back,
+    .shop-bar .bar-grant {
+        font-family: inherit;
+        font-size: 12px;
+        letter-spacing: .08em;
+        color: var(--dim);
+        background: rgba(255, 255, 255, .05);
+        border: 1px solid rgba(255, 255, 255, .14);
+        border-radius: 3px;
+        padding: 6px 12px;
+        cursor: pointer;
+        transition: all .16s;
+    }
+
+    .shop-bar .bar-back:hover { color: var(--ink); background: rgba(255, 255, 255, .12); }
+
+    .shop-bar .bar-grant { color: #ffd76a; border-color: rgba(255, 215, 106, .42); }
+    .shop-bar .bar-grant:hover { background: rgba(255, 215, 106, .14); }
+    .shop-bar .bar-grant:active { transform: translateY(1px); }
+
+    /* 左栏：贴边的竖排分类，背景完全透明 */
+    .shop-side {
+        position: absolute;
+        left: 0; top: 54px;
+        width: 150px;
+        padding: 16px 0 0 10px;
+        pointer-events: none;
+    }
+
+    .shop-cats {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        /* 展台换成教学关那片天光之后，左栏原来的「透明浮在夜空上」压不住字了。
+          补一层很薄的暗底 + 模糊托住文字，但**不做成一块面板**：整块黑砖会把
+          展台的沉浸感切掉一半。 */
+        background: linear-gradient(90deg, rgba(5, 8, 16, .60), rgba(5, 8, 16, .14));
+        backdrop-filter: blur(6px);
+        border-radius: 4px;
+    }
+
+    .shop-cat {
+        width: 100%;
+        text-align: left;
+        padding: 10px 12px;
+        font-family: inherit;
+        font-size: 12.5px;
+        letter-spacing: .16em;
+        color: rgba(172, 184, 210, .74);
+        background: transparent;
+        border: 0;
+        border-radius: 3px;
+        cursor: pointer;
+        pointer-events: auto;
+        text-shadow: 0 1px 8px rgba(0, 0, 0, .95);
+        transition: all .16s;
+    }
+
+    .shop-cat:hover { color: #fff; background: rgba(120, 160, 240, .13); }
+
+    .shop-cat.on {
+        color: #fff;
+        background: linear-gradient(90deg, rgba(78, 225, 255, .22), rgba(78, 225, 255, 0));
+        box-shadow: inset 2px 0 0 var(--accent);
+    }
+
+    .shop-cat.soon { opacity: .45; }
+
+    /* 详情：左下角一块悬浮玻璃，脱离左栏，不再压住中间 */
+    .shop-detail {
+        position: absolute;
+        left: 26px;
+        bottom: 26px;
+        width: 336px;
+        padding: 16px 18px 18px;
+        background: rgba(8, 11, 22, .74);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(120, 150, 220, .18);
+        border-radius: 6px;
+        box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
+        pointer-events: auto;
+    }
+
+    .d-name { font-size: 16px; letter-spacing: .1em; }
+
+    .d-name .rar {
+        font-size: 10px;
+        letter-spacing: .1em;
+        padding: 1px 6px;
+        margin-left: 8px;
+        border-radius: 2px;
+        vertical-align: middle;
+    }
+
+    .d-name .r0 { color: #8b97b5; border: 1px solid rgba(139, 151, 181, .38); }
+    .d-name .r1 { color: #4ee1ff; border: 1px solid rgba(78, 225, 255, .45); }
+    .d-name .r2 { color: #ffb347; border: 1px solid rgba(255, 179, 71, .5); }
+
+    .d-desc {
+        margin-top: 9px;
+        font-size: 12px;
+        line-height: 1.85;
+        color: var(--dim);
+        min-height: 46px;
+    }
+
+    .d-warn { height: 16px; font-size: 11px; color: #ff8095; }
+
+    .d-act {
+        width: 100%;
+        margin-top: 6px;
+        padding: 10px;
+        font-family: inherit;
+        font-size: 12.5px;
+        letter-spacing: .14em;
+        color: var(--ink);
+        background: rgba(255, 255, 255, .04);
+        border: 1px solid rgba(255, 255, 255, .16);
+        border-radius: 3px;
+        cursor: pointer;
+        transition: all .16s;
+    }
+
+    .d-act:hover:not(:disabled) { background: rgba(255, 255, 255, .10); }
+
+    .d-act.buy { color: #ffd76a; border-color: rgba(255, 215, 106, .5); }
+    .d-act.equip { color: var(--accent); border-color: rgba(78, 225, 255, .5); }
+    .d-act.on, .d-act.poor, .d-act.soon { opacity: .45; cursor: default; }
+
+    /* 右栏：商品卡，从右往左淡出，不留硬边 */
+    .shop-grid {
+        position: absolute;
+        right: 0; top: 54px; bottom: 0;
+        width: 268px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 16px 14px 16px 26px;
+        overflow-y: auto;
+        background: linear-gradient(270deg, rgba(6, 8, 18, .88) 0%, rgba(6, 8, 18, .58) 62%, rgba(6, 8, 18, 0) 100%);
+        pointer-events: auto;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(120, 150, 220, .24) transparent;
+    }
+
+    .shop-grid::-webkit-scrollbar { width: 5px; }
+    .shop-grid::-webkit-scrollbar-thumb { background: rgba(120, 150, 220, .24); border-radius: 3px; }
+
+    .shop-card {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        padding: 8px 11px;
+        background: rgba(14, 18, 34, .55);
+        border: 1px solid rgba(255, 255, 255, .08);
+        border-radius: 4px;
+        color: var(--ink);
+        font-family: inherit;
+        font-size: 12.5px;
+        text-align: left;
+        cursor: pointer;
+        backdrop-filter: blur(4px);
+        transition: all .16s;
+    }
+
+    .shop-card:hover { background: rgba(30, 38, 62, .72); }
+
+    .shop-card.sel {
+        border-color: rgba(78, 225, 255, .62);
+        background: rgba(78, 225, 255, .14);
+        box-shadow: 0 0 0 1px rgba(78, 225, 255, .22), 0 8px 20px rgba(0, 0, 0, .45);
+    }
+
+    .shop-card .thumb {
+        width: 26px;
+        height: 26px;
+        flex: none;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2), 0 0 10px rgba(0, 0, 0, .5);
+    }
+
+    .shop-card .nm { flex: 1; letter-spacing: .06em; }
+    .shop-card .tag { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+    .shop-card.eq .tag { color: var(--accent); }
+    .shop-card.lock .nm { color: var(--dim); }
+    .shop-card.lock .tag { color: #ffd76a; }
+    .shop-card.soon { opacity: .5; }
+
+    #overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: radial-gradient(circle at 50% 45%, rgba(10, 12, 26, .55), rgba(4, 5, 12, .92));
+        backdrop-filter: blur(3px);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity .22s;
+    }
+
+    #overlay.visible { opacity: 1; pointer-events: auto; }
+
+    #overlay-body { text-align: center; max-width: 620px; padding: 0 24px; }
+
+    #overlay-body h1 {
+        margin: 0 0 14px;
+        font-size: 34px;
+        font-weight: 600;
+        letter-spacing: .18em;
+    }
+
+    #overlay-body p {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.9;
+        color: var(--dim);
+        letter-spacing: .04em;
+    }
+
+    #overlay-body b { color: var(--accent); font-weight: 600; }
+
+    #overlay-actions { display: flex; gap: 14px; }
+
+    #overlay-actions button {
+        padding: 11px 26px;
+        font-size: 13px;
+        letter-spacing: .14em;
+        color: var(--ink);
+        background: rgba(255, 255, 255, .04);
+        border: 1px solid rgba(255, 255, 255, .16);
+        border-radius: 3px;
+        cursor: pointer;
+        transition: all .18s;
+        font-family: inherit;
+    }
+
+    #overlay-actions button:hover {
+        background: rgba(255, 255, 255, .10);
+        border-color: rgba(255, 255, 255, .34);
+    }
+
+    #overlay-actions button.primary {
+        border-color: rgba(78, 225, 255, .55);
+        color: var(--accent);
+        box-shadow: 0 0 22px rgba(78, 225, 255, .18) inset;
+    }
+</style>
+</head>
+<body>
+<div id="app">
+    <canvas id="gl"></canvas>
+    <div id="flash"></div>
+
+    <!-- 进关大标题：只闪一次（章节 / 关卡名 / 副题），重开不弹。
+         单独一层而不是塞进 HUD，是因为它要吃掉屏幕正中、并且自己控制淡出节奏 -->
+    <div id="level-title">
+        <div id="lt-chapter"></div>
+        <div id="lt-name"></div>
+        <div id="lt-rule"></div>
+        <div id="lt-sub"></div>
+    </div>
+
+    <div id="hud" style="opacity:0">
+        <div class="row">
+            <span id="hud-level">启程</span>
+            <span class="sep">·</span>
+            <span>星币 <b id="hud-score">0</b></span>
+            <span class="sep">·</span>
+            <span>失误 <b id="hud-death">0</b></span>
+            <span class="sep">·</span>
+            <span id="hud-god" style="opacity:0">无敌</span>
+            <span id="hud-sound" style="opacity:0">静音</span>
+            <span id="hud-music" style="opacity:0">音乐关</span>
+        </div>
+        <div class="progress">
+            <div id="hud-progress-fill"></div>
+            <span id="hud-progress-text">0%</span>
+        </div>
+    </div>
+
+    <div id="overlay"><div id="overlay-body"></div><div id="overlay-actions"></div></div>
+    <div id="select-labels"></div>
+    <button id="chapter-back">← 返回主菜单</button>
+    <div id="coach"></div>
+    <div id="editor"></div>
+    <div id="hint">A / D 或 ← → 移动　·　R 重新开始　·　Esc 暂停　·　G 无敌　·　M 音效　·　N 音乐</div>
+</div>
+
+<!-- 运行时错误直接贴在画面上，方便 offline 调试与截图排查 -->
+<div id="errbox" style="display:none;position:fixed;left:0;right:0;bottom:0;padding:10px 14px;
+     background:rgba(90,10,24,.94);color:#ffd6de;font:12px/1.6 Consolas,monospace;
+     white-space:pre-wrap;max-height:42vh;overflow:auto;z-index:99"></div>
+<script>
+    window.addEventListener("error", function (e) {
+        var box = document.getElementById("errbox");
+        box.style.display = "block";
+        box.textContent += (e.message || String(e.error)) + "\n";
+        document.title = "ERR: " + (e.message || "");
+    });
+</script>
+
+<!-- 加载顺序即依赖顺序：MV.js 提供矩阵库，其余按 core → render → scene → game → ui 排列 -->
+<script src="Common/MV.js"></script>
+<script src="js/core/ns.js"></script>
+<script src="js/config/game-config.js"></script>
+<script src="js/core/gl-utils.js"></script>
+<script src="js/core/geometry.js"></script>
+<script src="js/core/geo-builder.js"></script>
+<script src="js/core/curve.js"></script>
+<script src="js/render/mesh.js"></script>
+<script src="js/render/textures.js"></script>
+<script src="js/render/shaders.js"></script>
+<script src="js/render/sky.js"></script>
+<script src="js/render/shadow.js"></script>
+<script src="js/render/frustum.js"></script>
+<script src="js/render/renderer.js"></script>
+<script src="js/scene/camera.js"></script>
+<script src="js/scene/level-select.js"></script>
+<script src="js/scene/shop.js"></script>
+<script src="js/game/pattern-registry.js"></script>
+<script src="js/game/patterns.js"></script>
+<script src="js/game/collision.js"></script>
+<script src="js/game/track.js"></script>
+<script src="js/game/endless.js"></script>
+<script src="js/game/obstacles.js"></script>
+<script src="js/game/decor.js"></script>
+<script src="js/game/ball.js"></script>
+<script src="js/game/effects.js"></script>
+<script src="js/game/state-machine.js"></script>
+<script src="js/game/levels.js"></script>
+<script src="js/game/skins.js"></script>
+<script src="js/game/profile.js"></script>
+<script src="js/audio/sfx.js"></script>
+<script src="js/config/music-presets.js"></script>
+<script src="js/audio/music.js"></script>
+<script src="js/ui/hud.js"></script>
+<script src="js/ui/editor.js"></script>
+<script src="js/ui/shop-ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
