@@ -4,11 +4,13 @@
 
 一条悬在星海里的浮空跑道，球自动向前滚，玩家只控制左右，掉下去或撞上障碍就从检查点重来。渲染、阴影、贴图、音乐都是自己写的，除课程给的 `Common/MV.js`（矩阵与向量运算）之外没有引入别的库，也没有任何外部素材文件。
 
+在线试玩：<https://kai460538-create.github.io/term-projects/>（GitHub Pages，打开就能玩，需要 WebGL）
+
 ![选关](shots/select.jpg)
 
 ## 运行
 
-双击 `index.html` 就行。项目里没有 `fetch`、没有 ES Module、没有图片和音频文件，所以 `file://` 直接能跑。
+最省事的方式是打开上面的在线地址。要在本地跑，双击 `index.html` 就行。项目里没有 `fetch`、没有 ES Module、没有图片和音频文件，所以 `file://` 直接能跑。
 
 也可以用任意静态服务器：
 
